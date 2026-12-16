@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>TalentScope AI — Responsible AI Hiring & Fairness Audit</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 1120px; margin: 24px auto; padding: 0 16px; color: #1a202c; }
+    .row { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; }
+    .card { border: 1px solid #cbd5e1; border-radius: 8px; padding: 14px; margin-top: 16px; background: #fff; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 8px; }
+    th, td { padding: 8px; border-bottom: 1px solid #e2e8f0; text-align: left; }
+    button { padding: 7px 12px; cursor: pointer; border-radius: 6px; border: 1px solid #94a3b8; background: #f8fafc; }
+    button.primary { background: #0f766e; color: #fff; border-color: #0f766e; }
+    .badge { padding: 2px 8px; border-radius: 99px; font-size: 12px; font-weight: 600; }
+    .ok { background: #dcfce7; color: #166534; }
+    .warn { background: #fee2e2; color: #991b1b; }
+  </style>
+</head>
+<body>
+  <div class="row" style="justify-content: space-between; border-bottom: 2px solid #e2e8f0; padding-bottom: 10px;">
+    <div>
+      <h1 style="margin:0; color:#0f766e;">TalentScope AI</h1>
+      <small>Responsible-by-Design Hiring (500 Synthetic GovTech &amp; Healthcare Profiles)</small>
+    </div>
+    <div class="row">
+      <span id="roleBadge" class="badge ok">Signing in...</span>
+      <button onclick="login('recruiter@talentscope.dev', 'rec123')">Recruiter Role</button>
+      <button onclick="login('auditor@talentscope.dev', 'aud123')">Auditor Role</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="row">
+      <input id="jdInput" style="flex:1; padding:8px;" value="Healthcare Clinical NLP and HL7 FHIR engineer using Python, SQL, and HIPAA security" />
+      <select id="modeSelect" style="padding:8px;">
+        <option value="hybrid">Hybrid (TF-IDF + Embeddings)</option>
+        <option value="embeddings">Embeddings Only</option>
+        <option value="tfidf">TF-IDF Only</option>
+      </select>
+      <button class="primary" onclick="runMatch()">Rank &amp; Audit</button>
+    </div>
+  </div>
+
+  <div class="row" style="align-items: stretch;">
+    <div class="card" style="flex:2;">
+      <h3 style="margin-top:0;">Top Ranked Candidates</h3>
+      <table>
+        <thead><tr><th>Alias</th><th>Domain</th><th>Score</th><th>Matched Skills</th></tr></thead>
+        <tbody id="rankBody"></tbody>
+      </table>
+    </div>
+    <div class="card" style="flex:1;">
+      <h3 style="margin-top:0;">Explainability Breakdown</h3>
+      <div id="explainPanel"><small>Click a candidate row to inspect weights.</small></div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h3 style="margin-top:0;">Fairness &amp; Bias Mitigation Panel (4/5ths Rule)</h3>
+    <div id="fairnessPanel">Run a ranking to inspect cohort selection rates and bias mitigation.</div>
+  </div>
+
+  <div class="card">
+    <div class="row" style="justify-content: space-between;">
+      <h3 style="margin:0;">Persistent SHA-256 Audit Log (Auditor Only)</h3>
+      <span id="chainStatus"></span>
+    </div>
+    <div id="auditPanel"><small>Switch to Auditor Role to inspect and verify the hash chain.</small></div>
+  </div>
+
+<script>
+let token = "";
+let currentRole = "";
+let lastRanked = [];
+
+async function login(email, password) {
+  const res = await fetch("/auth/login", { method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({email, password}) });
+  const data = await res.json();
+  token = data.access_token;
+  currentRole = data.role;
+  document.getElementById("roleBadge").textContent = `${data.name} (${data.role})`;
+  await runMatch();
+  if (currentRole === "auditor") await loadAudit();
+  else { document.getElementById("auditPanel").innerHTML = "<small>403 Restricted: Switch to Auditor Role.</small>"; document.getElementById("chainStatus").textContent = ""; }
+}
+
+async function runMatch() {
+  if (!token) return;
+  const jd = document.getElementById("jdInput").value;
+  const mode = document.getElementById("modeSelect").value;
+  const res = await fetch("/match", {
+    method: "POST",
+    headers: {"Content-Type": "application/json", "Authorization": `Bearer ${token}`},
+    body: JSON.stringify({ job_description: jd, required_skills: ["Python", "SQL", "HL7 FHIR", "Clinical NLP", "HIPAA Security"], scoring_mode: mode, top_k: 8 })
+  });
+  const data = await res.json();
+  if (!res.ok) { alert(data.detail || "Error"); return; }
+  lastRanked = data.ranked_candidates;
+  document.getElementById("rankBody").innerHTML = lastRanked.map((c, i) => `
+    <tr style="cursor:pointer" onclick="showExplain(${i})">
+      <td>${c.anonymized_alias}</td><td>${c.domain}</td><td><strong>${c.final_score}</strong></td><td>${c.explainability.matched_skills.join(", ")}</td>
+    </tr>`).join("");
+  if (lastRanked.length) showExplain(0);
+
+  const f = data.fairness_audit;
+  const b = data.bias_mitigation_demo;
+  document.getElementById("fairnessPanel").innerHTML = `
+    <p><strong>Current Disparate Impact Ratio:</strong> ${f.disparate_impact_ratio} <span class="badge ${f.passes_four_fifths_rule ? 'ok' : 'warn'}">${f.passes_four_fifths_rule ? 'PASS >= 0.80' : 'FAIL < 0.80'}</span></p>
+    <p><strong>Biased Scenario (Cohort-C -25pt):</strong> Ratio ${b.before_mitigation.disparate_impact_ratio} (${b.before_mitigation.passes_four_fifths_rule ? 'PASS' : 'FAIL'}) &rarr; <strong>After Parity Calibration:</strong> Ratio ${b.after_mitigation.disparate_impact_ratio} (${b.after_mitigation.passes_four_fifths_rule ? 'PASS' : 'FAIL'})</p>
+  `;
+  if (currentRole === "auditor") await loadAudit();
+}
+
+function showExplain(i) {
+  const e = lastRanked[i].explainability;
+  document.getElementById("explainPanel").innerHTML = `
+    <p><strong>${lastRanked[i].anonymized_alias}</strong> (${lastRanked[i].final_score})</p>
+    <ul>
+      <li>Semantic (w=${e.weights.semantic}): <strong>+${e.semantic_contribution}</strong></li>
+      <li>Skills (w=${e.weights.skill}): <strong>+${e.skill_contribution}</strong></li>
+      <li>Experience (w=${e.weights.experience}): <strong>+${e.experience_contribution}</strong></li>
+    </ul>
+  `;
+}
+
+async function loadAudit() {
+  const [logsR, verR] = await Promise.all([
+    fetch("/audit-logs", { headers: {"Authorization": `Bearer ${token}`} }),
+    fetch("/audit-logs/verify", { headers: {"Authorization": `Bearer ${token}`} })
+  ]);
+  if (!logsR.ok) return;
+  const logs = await logsR.json();
+  const ver = await verR.json();
+  document.getElementById("chainStatus").innerHTML = `<span class="badge ${ver.valid ? 'ok' : 'warn'}">${ver.valid ? 'CHAIN VALID (' + ver.checked_rows + ' rows)' : 'TAMPERED'}</span>`;
+  document.getElementById("auditPanel").innerHTML = `<table><thead><tr><th>ID</th><th>Actor</th><th>Mode</th><th>Top Candidate</th><th>Row Hash</th></tr></thead><tbody>` +
+    logs.slice(0, 5).map(r => `<tr><td>${r.id}</td><td>${r.actor_email}</td><td>${r.scoring_mode}</td><td>${r.top_candidate_id}</td><td><code>${r.row_hash.slice(0,16)}...</code></td></tr>`).join("") +
+    `</tbody></table>`;
+}
+
+login("recruiter@talentscope.dev", "rec123");
+</script>
+</body>
+</html>

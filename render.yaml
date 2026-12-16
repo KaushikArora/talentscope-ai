@@ -1,0 +1,13 @@
+services:
+  - type: web
+    name: talentscope-ai
+    runtime: python
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    envVars:
+      - key: JWT_SECRET
+        generateValue: true
+      - key: DISABLE_SENTENCE_TRANSFORMERS
+        value: "true"
+      - key: ALLOWED_ORIGINS
+        value: "https://talentscope-ai.onrender.com"

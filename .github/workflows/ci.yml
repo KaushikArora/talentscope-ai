@@ -7,7 +7,7 @@ on:
     branches: [main]
 
 jobs:
-  test:
+  test-and-security:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -15,4 +15,6 @@ jobs:
         with:
           python-version: "3.11"
       - run: pip install -r requirements.txt
-      - run: PYTHONPATH=. pytest -v --cov=app --cov-report=term-missing tests
+      - run: PYTHONPATH=. pytest -v --cov=app --cov-fail-under=85 --cov-report=term-missing tests
+      - run: bandit -r app -ll
+      - run: pip-audit
