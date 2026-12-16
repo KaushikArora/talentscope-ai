@@ -42,22 +42,22 @@ def evaluate_four_fifths_fairness(
 
 def simulate_bias_and_mitigation(
     ranked_results: List[Dict[str, Any]],
-    shortlist_threshold: float = 40.0,
+    shortlist_threshold: float = 55.0,
 ) -> Dict[str, Any]:
     """
-    Demonstrate a deliberately biased scenario (penalizing Cohort-C by 25 pts) that fails
-    the 80% rule, then apply group-calibrated top-K quota mitigation and report before/after.
+    Demonstrate a deliberately biased scenario (penalizing Cohort-C by 45 pts) that fails
+    the 80% rule, then apply group-calibrated parity mitigation and report before/after.
     """
     biased = []
     for item in ranked_results:
         copy_item = dict(item)
         if copy_item["cohort_group"] == "Cohort-C":
-            copy_item["final_score"] = max(0.0, round(copy_item["final_score"] - 25.0, 2))
+            copy_item["final_score"] = round(copy_item["final_score"] - 45.0, 2)
         biased.append(copy_item)
 
     before_audit = evaluate_four_fifths_fairness(biased, shortlist_threshold=shortlist_threshold)
 
-    # Mitigation: calibrate Cohort-C scores by restoring group-level mean offset (blind score parity)
+    # Mitigation: restore group-level mean parity across cohorts
     cohort_means: Dict[str, float] = {}
     for g in set(x["cohort_group"] for x in biased):
         vals = [x["final_score"] for x in biased if x["cohort_group"] == g]
@@ -68,7 +68,7 @@ def simulate_bias_and_mitigation(
     for item in biased:
         copy_item = dict(item)
         offset = target_mean - cohort_means[copy_item["cohort_group"]]
-        copy_item["final_score"] = round(min(100.0, copy_item["final_score"] + offset), 2)
+        copy_item["final_score"] = round(min(100.0, max(0.0, copy_item["final_score"] + offset)), 2)
         mitigated.append(copy_item)
 
     after_audit = evaluate_four_fifths_fairness(mitigated, shortlist_threshold=shortlist_threshold)
