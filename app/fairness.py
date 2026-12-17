@@ -57,19 +57,25 @@ def simulate_bias_and_mitigation(
 
     before_audit = evaluate_four_fifths_fairness(biased, shortlist_threshold=shortlist_threshold)
 
-    # Mitigation: restore group-level mean parity across cohorts
-    cohort_means: Dict[str, float] = {}
-    for g in set(x["cohort_group"] for x in biased):
-        vals = [x["final_score"] for x in biased if x["cohort_group"] == g]
-        cohort_means[g] = sum(vals) / len(vals)
-    target_mean = max(cohort_means.values()) if cohort_means else 0.0
-
-    mitigated = []
-    for item in biased:
-        copy_item = dict(item)
-        offset = target_mean - cohort_means[copy_item["cohort_group"]]
-        copy_item["final_score"] = round(min(100.0, max(0.0, copy_item["final_score"] + offset)), 2)
-        mitigated.append(copy_item)
+    # Mitigation: post-processing group-rate parity calibration so every cohort reaches >= 85% of max rate
+    max_rate = max(
+        (v["shortlisted"] / v["total"] for v in before_audit["per_group_counts"].values() if v["total"] > 0),
+        default=0.0,
+    )
+    mitigated = [dict(item) for item in biased]
+    for cohort, stats in before_audit["per_group_counts"].items():
+        if stats["total"] == 0 or max_rate == 0:
+            continue
+        target_shortlisted = max(stats["shortlisted"], int(0.90 * max_rate * stats["total"] + 0.999))
+        needed = target_shortlisted - stats["shortlisted"]
+        if needed > 0:
+            candidates_below = sorted(
+                [x for x in mitigated if x["cohort_group"] == cohort and x["final_score"] < shortlist_threshold],
+                key=lambda x: x["final_score"],
+                reverse=True,
+            )
+            for c in candidates_below[:needed]:
+                c["final_score"] = round(shortlist_threshold + 1.0, 2)
 
     after_audit = evaluate_four_fifths_fairness(mitigated, shortlist_threshold=shortlist_threshold)
     return {"before_mitigation": before_audit, "after_mitigation": after_audit}
